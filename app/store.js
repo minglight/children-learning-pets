@@ -640,6 +640,13 @@
     if (!Array.isArray(dex[sp])) { dex[sp] = []; for (var i = 0; i < DECO_N; i++) dex[sp][i] = false; }
     dex[sp][idx] = true;
   }
+  // SEC-386:升大寶抽配件 — 先從這物種還沒收集的款式抽;5 款收齊才全部亂抽。rand 可注入(測試用)。
+  function pickDeco(dex, sp, rand) {
+    var r = rand || Math.random, a = dex && dex[sp], pool = [], i;
+    for (i = 0; i < DECO_N; i++) if (!(Array.isArray(a) && a[i])) pool.push(i);
+    if (!pool.length) for (i = 0; i < DECO_N; i++) pool.push(i);
+    return pool[Math.min(pool.length - 1, Math.floor(r() * pool.length))];
+  }
   function ownsDeco(d, sp, idx) { var a = d && d.decoDex && d.decoDex[sp]; return !!(Array.isArray(a) && a[idx]); }
   // 回某物種已收集的配件 index 清單(如 [0,2,4])
   function decoOwned(d, sp) {
@@ -834,7 +841,7 @@
     // v8:第一次升上大寶 → 隨機抽一款配件(0-4)存住,固定戴到畢業
     // v10:抽到的那款同時在配件圖鑑上解鎖(之後珍藏館可換成已解鎖的)
     if (grew && after === 'grown' && d.growth.deco == null) {
-      d.growth.deco = Math.floor(Math.random() * DECO_N);
+      d.growth.deco = pickDeco(d.decoDex, d.species);
       markDeco(d.decoDex || (d.decoDex = {}), d.species, d.growth.deco);
       pushMemo(d, { k: 'newDeco', mood: 'excited', deco: d.growth.deco, species: d.species });   // v13
     }
@@ -1056,7 +1063,7 @@
     speciesOf: speciesOf, chooseSpecies: chooseSpecies,
     graduate: graduate, canGraduate: canGraduate, graduateInfo: graduateInfo, collectionOf: collectionOf,
     // v10:配件圖鑑 / 換裝
-    DECO_N: DECO_N, decoOwned: decoOwned, ownsDeco: ownsDeco,
+    DECO_N: DECO_N, pickDeco: pickDeco, decoOwned: decoOwned, ownsDeco: ownsDeco,
     setCollectionDeco: setCollectionDeco, setCurrentDeco: setCurrentDeco,
     load: load, save: save, levelState: levelState,
     // SEC-380 家庭同步
