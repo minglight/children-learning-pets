@@ -1,5 +1,5 @@
 // sw.js — 離線快取(cache-first)
-const VERSION = 'pls-v91';
+const VERSION = 'pls-v92';
 const ASSETS = [
   '.',
   'index.html',

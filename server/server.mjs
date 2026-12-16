@@ -11,7 +11,8 @@ import { openStore, StoreError } from './store.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
-  '.webp': 'image/webp', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
+  '.webp': 'image/webp', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
+delete MIME['.mjs'];   // 白名單:只送這些副檔名(程式 .mjs/.cjs、筆記 .md、log、備份一律不送)
 // 不當成頁面送出去的東西(程式、測試、筆記、備份、隱藏檔)
 const DENY = /(^|\/)\.|^\/(server|tests|docs|scraps|uploads|screenshots|room-design|node_modules)(\/|$)|\.(md|log|pid|toml|bak|mjs|cjs)$|(^|\/)(Makefile|firebase\.json|firestore\.rules)$/;
 
@@ -39,6 +40,12 @@ export function createServer({ root, dataDir, port }) {
   async function api(req, res, url) {
     if (url.pathname === '/api/ping') return json(res, 200, { app: 'pls-mini', v: 1, now: Date.now() });
     if (req.method !== 'POST') return json(res, 405, { error: 'POST only', code: 'method' });
+    // 擋跨站寫入:要 application/json(別的網頁的簡單請求送不了),而且有 Origin 的話必須跟自己的 Host 相同
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'json only', code: 'content-type' });
+    if (req.headers.origin) {
+      let oh = ''; try { oh = new URL(req.headers.origin).host; } catch (e) { /* 當成不符 */ }
+      if (oh !== req.headers.host) return json(res, 403, { error: 'bad origin', code: 'origin' });
+    }
     const body = await readBody(req);
     if (url.pathname === '/api/get') return json(res, 200, store.get(body.path));
     if (url.pathname === '/api/list') return json(res, 200, { docs: store.list(body.path) });
@@ -52,7 +59,9 @@ export function createServer({ root, dataDir, port }) {
     let p;
     try { p = decodeURIComponent(url.pathname); } catch (e) { res.writeHead(400); return res.end(); }
     if (p.endsWith('/')) p += 'index.html';
-    if (DENY.test(p) || p.includes('..')) { res.writeHead(404); return res.end('not found'); }
+    // APFS 不分大小寫:一律轉小寫再比對,而且副檔名要在白名單裡(fail closed)
+    const lp = p.toLowerCase();
+    if (DENY.test(lp) || p.includes('..') || !MIME[path.extname(lp)]) { res.writeHead(404); return res.end('not found'); }
     const file = path.join(root, p);
     if (!file.startsWith(root + path.sep)) { res.writeHead(404); return res.end('not found'); }
     fs.stat(file, (err, st) => {

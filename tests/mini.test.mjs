@@ -46,9 +46,18 @@ test('伺服器:ping、頁面、不該送出的檔案', async () => {
   assert.equal(ping.app, 'pls-mini');
   assert.equal((await fetch(base + '/index.html')).status, 200);
   assert.equal((await fetch(base + '/app/family.js')).status, 200);
-  for (const p of ['/CLAUDE.md', '/CLAUDE.local.md', '/server/store.mjs', '/.git/config', '/tests/mini.test.mjs', '/Makefile', '/firestore.rules', '/%2e%2e/etc/passwd']) {
+  for (const p of ['/CLAUDE.md', '/CLAUDE.local.md', '/server/store.mjs', '/.git/config', '/tests/mini.test.mjs', '/Makefile', '/firestore.rules', '/%2e%2e/etc/passwd', '/SERVER/STORE.MJS', '/CLAUDE.MD', '/CLAUDE.LOCAL.MD', '/MAKEFILE', '/Docs/export-import-schema.md', '/FIRESTORE-DEBUG.LOG', '/TESTS/package.json']) {
     assert.equal((await fetch(base + p)).status, 404, p);
   }
+});
+
+test('伺服器:API 要 JSON、擋跨站來源', async () => {
+  const h = new URL(base).host;
+  const raw = (headers) => fetch(base + '/api/get', { method: 'POST', headers, body: JSON.stringify({ path: 'x/a' }) }).then((r) => r.status);
+  assert.equal(await raw({ 'content-type': 'text/plain' }), 415);
+  assert.equal(await raw({ 'content-type': 'application/json', origin: 'https://evil.example' }), 403);
+  assert.equal(await raw({ 'content-type': 'application/json', origin: 'http://' + h }), 200);
+  assert.equal(await raw({ 'content-type': 'application/json' }), 200);
 });
 
 test('伺服器:交易版本衝突整筆不寫;update 不存在的文件失敗;時間戳由伺服器填', async () => {

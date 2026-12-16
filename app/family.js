@@ -384,6 +384,7 @@
   function join(code) {
     code = String(code || '').trim().toUpperCase();
     if (!code) return Promise.resolve({ ok: false, reason: 'empty' });
+    if (!/^[A-Z0-9]{1,64}$/.test(code)) return Promise.resolve({ ok: false, reason: 'not_found' });   // 有空格、標點的不可能是配對碼
     var st = ensureStarted() || start();
     return st.then(function (ok) {
       if (!ok) return { ok: false, reason: 'offline' };

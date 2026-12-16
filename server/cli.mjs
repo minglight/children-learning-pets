@@ -56,6 +56,7 @@ try {
   } else if (cmd === 'set') {
     const data = JSON.parse(fs.readFileSync(args[2], 'utf8'));
     if (!data || typeof data !== 'object' || Array.isArray(data)) die('檔案內容不是小孩存檔物件');
+    if (typeof data._v !== 'number') die('缺 _v(schema 版本),看起來不是完整的小孩存檔,不寫入');
     setKid(store, args[0], args[1], data, 'before-cli');
   } else if (cmd === 'history') {
     for (const h of store.list(`families/${args[0]}/kids/${args[1]}/history`).reverse()) console.log(`${h.id}  rev ${h.data.rev}  ${new Date(h.data.at).toLocaleString('zh-TW')}  ${h.data.reason}  ${summary(h.data.data)}`);

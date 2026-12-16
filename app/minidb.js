@@ -102,5 +102,5 @@
     }, function () { return null; }).then(function (e) { if (!e) envP = null; return e; });
     return envP;
   }
-  window.PLS_MINIDB = { ready: ready, isMiniOrigin: function () { return lsGet(MARK) === '1'; }, _db: db };
+  window.PLS_MINIDB = { ready: ready, isMiniOrigin: function () { return lsGet(MARK) === '1' || /\.ts\.net$/.test(location.hostname); }, _db: db };
 })();
