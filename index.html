@@ -736,6 +736,12 @@
       try {
         ST.importAll(r.result);
         msg.textContent = '匯入成功!';
+        if (window.PLS_CLOUD && PLS_CLOUD.restoreFriends) {   // SEC-391:依存檔裡的好友名單把好友加回去
+          Promise.all(['kidL', 'kidR'].map(function (s) { return PLS_CLOUD.restoreFriends(s); })).then(function (rs) {
+            const n = rs.reduce(function (a, x) { return a + x.added; }, 0), bad = rs.reduce(function (a, x) { return a + x.failed; }, 0);
+            if (n || bad) msg.textContent = '匯入成功!好友已加回 ' + n + ' 位' + (bad ? '(' + bad + ' 位加不回,可能對方已換代碼)' : '');
+          });
+        }
         refreshStats(); refreshNicknames(); refreshCloudInfo(); refreshClearCaps();
       } catch (e) {
         msg.textContent = '匯入失敗:' + e.message;

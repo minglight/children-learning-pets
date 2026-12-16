@@ -314,6 +314,21 @@
     if (window.PLS_FAMILY && PLS_FAMILY.markDirty) PLS_FAMILY.markDirty(d.slot || 'kidL');
   }
 
+  // ── SEC-391 好友名單(選填欄位 friendBook:[{code,nick}])──
+  // cloud.js 每次備份前把目前的好友(好友代碼+暱稱)記進存檔,匯出/匯入/mini 同步都會一起帶著;
+  // 匯入存檔後由 cloud.restoreFriends 依名單把好友加回去。沒變就不存,避免重複同步。
+  function friendBookOf(slot) {
+    var b = load(slot).friendBook;
+    return Array.isArray(b) ? b.filter(function (x) { return x && typeof x.code === 'string'; }) : [];
+  }
+  function setFriendBook(slot, list) {
+    var d = load(slot);
+    if (JSON.stringify(d.friendBook || []) === JSON.stringify(list)) return false;
+    d.friendBook = list;
+    save(d);
+    return true;
+  }
+
   // ── SEC-380 家庭同步用(app/family.js)──
   // 用雲端版整份換掉本機這個小孩(經 migratePet 補欄位,不觸發再上傳),回傳換上去之後的存檔。
   function replaceSlot(slot, data) {
@@ -1067,6 +1082,7 @@
     setCollectionDeco: setCollectionDeco, setCurrentDeco: setCurrentDeco,
     load: load, save: save, levelState: levelState,
     // SEC-380 家庭同步
+    friendBookOf: friendBookOf, setFriendBook: setFriendBook,
     replaceSlot: replaceSlot, hasProgress: hasProgress, getSettings: getSettings, applySettings: applySettings,
     remainToday: remainToday, recordRun: recordRun,
     exportAll: exportAll, importAll: importAll, today: today,

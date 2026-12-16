@@ -192,3 +192,11 @@ test('珍藏:一台換配件、另一台同時畢業 → 不會多出重複的�
   assert.equal(c[0].deco, 2);
   assert.equal(c[1].species, 'owl');
 });
+
+test('好友名單 friendBook:兩台各加一位好友,合併後兩位都在', () => {
+  const base = kid({ friendBook: [{ code: 'AAAAAA', nick: '甲' }] });
+  const local = clone(base); local.friendBook.push({ code: 'BBBBBB', nick: '乙' });
+  const remote = clone(base); remote.friendBook.push({ code: 'CCCCCC', nick: '丙' });
+  const codes = merge3(base, local, remote).friendBook.map((f) => f.code).sort();
+  assert.deepEqual(codes, ['AAAAAA', 'BBBBBB', 'CCCCCC']);
+});

@@ -222,8 +222,46 @@
     });
   }
 
+  // SEC-391:把目前好友(代碼+暱稱)記進小孩存檔的 friendBook,讓匯出/mini 備份帶著好友名單。
+  // 讀不到(離線、權限)就不動原本的名單,不會把名單洗成空的。每個小孩 10 分鐘最多查一次。
+  var bookAt = {};
+  function refreshFriendBook(slot, rec) {
+    var now = Date.now();
+    if (bookAt[slot] && now - bookAt[slot] < 600000) return Promise.resolve();
+    bookAt[slot] = now;
+    var friends = db.collection('players').doc(rec.playerId).collection('friends');
+    return friends.get().then(function (qs) {
+      var ids = [];
+      qs.forEach(function (d) { ids.push(d.id); });
+      return Promise.all(ids.map(function (fid) {
+        return db.collection('players').doc(fid).get().then(function (ps) {
+          if (!ps.exists) return null;
+          var p = ps.data();
+          return p.friendCode ? { code: p.friendCode, nick: String(p.childNickname || '').slice(0, 6) } : null;
+        });
+      }));
+    }).then(function (arr) {
+      var list = arr.filter(function (x) { return x; }).sort(function (a, b) { return a.code < b.code ? -1 : 1; });
+      ST.setFriendBook(slot, list);
+    }).catch(function () { bookAt[slot] = 0; });
+  }
+
+  // 匯入存檔後呼叫:依 friendBook 把好友加回去(雙向,已經是好友的重寫一次無害)。回傳 {total, added, failed}
+  function restoreFriends(slot) {
+    var book = ST.friendBookOf(slot);
+    var out = { total: book.length, added: 0, failed: 0 };
+    return book.reduce(function (p, f) {
+      return p.then(function () {
+        return addFriendByCode(slot, f.code).then(function (res) { if (res && res.ok) out.added++; else out.failed++; });
+      });
+    }, Promise.resolve()).then(function () { return out; });
+  }
+
   function flushPet(slot) {
     return ensureLinked(slot).then(function (rec) {
+      if (!rec) return;
+      return refreshFriendBook(slot, rec).then(function () { return rec; });
+    }).then(function (rec) {
       if (!rec) return;
       var petData = ST.load(slot);
       var playerRef = db.collection('players').doc(rec.playerId);
@@ -473,6 +511,7 @@
     lookupFriendCode: lookupFriendCode,
     addFriendByCode: addFriendByCode,
     listFriends: listFriends,
+    restoreFriends: restoreFriends,
     canVisitToday: canVisitToday,
     visitFriend: visitFriend,
     shareGift: shareGift,

@@ -440,3 +440,9 @@ doc 已存在時 `create` 規則天然不適用,等於「今天已經拜訪過�
 ### v8(YYYY-MM,變更摘要)
 - 新增/變更欄位 X;同步更新 firestore.rules 與相關程式。
 -->
+
+---
+
+## SEC-391:好友名單隨存檔備份
+
+好友關係的正本仍是上面的 `players/{id}/friends`。另外 `app/cloud.js` 每次備份前會把好友(代碼+暱稱)記進小孩存檔的選填欄位 `friendBook`,讓匯出/匯入與 mini 備份帶著名單;匯入後 `restoreFriends` 依名單重新雙向加好友。細節見 `docs/export-import-schema.md`。
