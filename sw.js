@@ -1,5 +1,5 @@
 // sw.js — 離線快取(cache-first)
-const VERSION = 'pls-v90';
+const VERSION = 'pls-v91';
 const ASSETS = [
   '.',
   'index.html',
@@ -12,6 +12,7 @@ const ASSETS = [
   'app/bank.js',
   'app/store.js',
   'app/cloud.js',
+  'app/minidb.js',
   'app/sync-merge.js',
   'app/family.js',
   'app/art.js',
@@ -65,6 +66,8 @@ self.addEventListener('activate', function (e) {
 });
 
 self.addEventListener('fetch', function (e) {
+  // 同步 API 不走快取(連不上就讓 fetch 自己失敗,family.js 會安靜略過)
+  if (new URL(e.request.url).pathname.indexOf('/api/') === 0) return;
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then(function (hit) {
       if (hit) return hit;

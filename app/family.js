@@ -32,7 +32,7 @@
 
   function slots() { return ST.SLOTS; }
   function now() { return Date.now(); }
-  function ts() { return firebase.firestore.FieldValue.serverTimestamp(); }
+  function ts() { return env && env.mini ? env.ts() : firebase.firestore.FieldValue.serverTimestamp(); }
   function onSafeScreen() { var P = window.PLS; return !P || !P.currentName || P.currentName === 'home'; }
 
   // ── 本機狀態(不進小孩存檔 schema)──
@@ -68,7 +68,7 @@
   function famRef(fid) { return env.db.collection('families').doc(fid); }
   function kidRef(fid, slot) { return famRef(fid).collection('kids').doc(slot); }
   function settingsRef(fid) { return famRef(fid).collection('settings').doc('main'); }
-  function expireAt() { return firebase.firestore.Timestamp.fromMillis(now() + HISTORY_KEEP_MS); }
+  function expireAt() { return env && env.mini ? env.expireAt(now() + HISTORY_KEEP_MS) : firebase.firestore.Timestamp.fromMillis(now() + HISTORY_KEEP_MS); }
   // 寫一筆歷史。strict:這筆是「本機進度被換掉前的保險」,寫不進去就要讓呼叫的人中止,不能照樣換掉。
   function addHistory(fid, slot, data, rev, reason, strict) {
     var p = kidRef(fid, slot).collection('history').add({
@@ -91,7 +91,7 @@
 
   // 這台建立的 players(好友身份)掛到家庭,讓同家庭的其他裝置也能更新好友狀態。不是擁有者時規則會擋,安靜略過。
   function linkPlayer(fid, link) {
-    if (!link || !link.playerId) return Promise.resolve();
+    if (!link || !link.playerId || (env && env.mini)) return Promise.resolve();   // 好友身份(players)留在 Firebase,mini 版不掛家庭
     var k = key('plink') + '.' + link.playerId;
     if (localStorage.getItem(k) === fid) return Promise.resolve();
     return env.db.collection('players').doc(link.playerId).update({ familyId: fid })
@@ -348,8 +348,13 @@
 
   function start() {
     if (started) return started;
-    if (!window.PLS_CLOUD || !PLS_CLOUD.ready || !MERGE) { started = Promise.resolve(false); return started; }
-    started = PLS_CLOUD.ready().then(function (e) {
+    if (!MERGE || !(window.PLS_MINIDB || (window.PLS_CLOUD && PLS_CLOUD.ready))) { started = Promise.resolve(false); return started; }
+    // 頁面是從 mini 開的 → 同步到 mini;不是(GitHub Pages)→ 照舊走 Firebase。曾經確認過是 mini 版但這次連不上 → 算失敗、之後重試,不改走 Firebase。
+    started = (window.PLS_MINIDB ? PLS_MINIDB.ready() : Promise.resolve(null)).then(function (m) {
+      if (m) return m;
+      if (window.PLS_MINIDB && PLS_MINIDB.isMiniOrigin()) return null;
+      return window.PLS_CLOUD && PLS_CLOUD.ready ? PLS_CLOUD.ready() : null;
+    }).then(function (e) {
       if (!e) return false;
       env = e;
       return queue(function () {

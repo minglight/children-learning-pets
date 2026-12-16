@@ -53,8 +53,12 @@ admin: start
 ## ── 測試(SEC-380 多裝置同步)──
 ## 第一次要先裝測試工具:cd tests && npm install(需要 Java 跑 Firebase 模擬器)
 FB := tests/node_modules/.bin/firebase
-.PHONY: test test-unit test-rules test-sync
-test: test-unit test-rules test-sync
+.PHONY: test test-unit test-rules test-sync test-mini
+test: test-unit test-mini test-rules test-sync
+
+## mini 版同步(SEC-391):伺服器 + 兩台模擬裝置,不需要 Firebase 模擬器
+test-mini:
+	node --test tests/mini.test.mjs
 
 ## 純函式單元測試(合併規則)
 test-unit:
