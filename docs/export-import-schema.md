@@ -303,4 +303,4 @@
 - 寫入:`app/cloud.js` 每次備份(`flushPet`)前查一次 Firestore `players/{id}/friends`(同一個小孩 10 分鐘最多一次),把好友的代碼與暱稱記進去;**讀不到就不動原名單**,不會洗成空的。有變才存。
 - 跟著走:匯出/匯入、雲端還原、mini 家庭同步都原樣帶(合併走陣列聯集)。
 - 還原:家長區匯入存檔後 `PLS_CLOUD.restoreFriends(slot)` 依名單呼叫 `addFriendByCode` 把好友加回去(雙向、重複加無害);加不回的(對方代碼已不存在)只顯示人數,不報錯。
-
+- 家長區「匯出備份」:匯出前先呼叫 `PLS_CLOUD.refreshFriendBooks()` 強制更新好友名單(最多等 4 秒,離線就用現有名單),完成後顯示「含好友 N 位」。

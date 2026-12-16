@@ -717,13 +717,19 @@
   });
 
   document.getElementById('export-btn').addEventListener('click', function () {
-    const blob = new Blob([ST.exportAll()], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = '寵物小學堂備份-' + ST.today() + '.json';
-    a.click();
-    URL.revokeObjectURL(a.href);
-    msg.textContent = '已下載備份檔';
+    msg.textContent = '準備備份檔…';
+    // SEC-391:先把最新的好友名單記進存檔再匯出(離線或超過 4 秒就用現有名單)
+    const ready = (window.PLS_CLOUD && PLS_CLOUD.refreshFriendBooks) ? PLS_CLOUD.refreshFriendBooks() : Promise.resolve();
+    ready.catch(function () {}).then(function () {
+      const blob = new Blob([ST.exportAll()], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '寵物小學堂備份-' + ST.today() + '.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      const n = ST.SLOTS.reduce(function (t, s) { return t + ST.friendBookOf(s).length; }, 0);
+      msg.textContent = '已下載備份檔(含好友 ' + n + ' 位)';
+    });
   });
 
   const fileInput = document.getElementById('import-file');

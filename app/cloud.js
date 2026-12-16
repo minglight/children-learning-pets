@@ -225,9 +225,9 @@
   // SEC-391:把目前好友(代碼+暱稱)記進小孩存檔的 friendBook,讓匯出/mini 備份帶著好友名單。
   // 讀不到(離線、權限)就不動原本的名單,不會把名單洗成空的。每個小孩 10 分鐘最多查一次。
   var bookAt = {};
-  function refreshFriendBook(slot, rec) {
+  function refreshFriendBook(slot, rec, force) {
     var now = Date.now();
-    if (bookAt[slot] && now - bookAt[slot] < 600000) return Promise.resolve();
+    if (!force && bookAt[slot] && now - bookAt[slot] < 600000) return Promise.resolve();
     bookAt[slot] = now;
     var friends = db.collection('players').doc(rec.playerId).collection('friends');
     return friends.get().then(function (qs) {
@@ -244,6 +244,16 @@
       var list = arr.filter(function (x) { return x; }).sort(function (a, b) { return a.code < b.code ? -1 : 1; });
       ST.setFriendBook(slot, list);
     }).catch(function () { bookAt[slot] = 0; });
+  }
+
+  // 家長區匯出備份前呼叫:強制把好友名單更新進存檔(只更新已有好友身份的小孩、不新建;最多等 4 秒,
+  // 離線或太慢就照現有名單匯出,不擋住匯出)
+  function refreshFriendBooks() {
+    var work = Promise.all(ST.SLOTS.map(function (slot) {
+      if (!getLink(slot)) return null;
+      return init().then(function (ok) { return ok ? refreshFriendBook(slot, getLink(slot), true) : null; }).catch(function () {});
+    }));
+    return Promise.race([work, new Promise(function (r) { setTimeout(r, 4000); })]);
   }
 
   // 匯入存檔後呼叫:依 friendBook 把好友加回去(雙向,已經是好友的重寫一次無害)。回傳 {total, added, failed}
@@ -511,7 +521,7 @@
     lookupFriendCode: lookupFriendCode,
     addFriendByCode: addFriendByCode,
     listFriends: listFriends,
-    restoreFriends: restoreFriends,
+    restoreFriends: restoreFriends, refreshFriendBooks: refreshFriendBooks,
     canVisitToday: canVisitToday,
     visitFriend: visitFriend,
     shareGift: shareGift,
