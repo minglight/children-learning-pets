@@ -63,6 +63,8 @@
     try {
       if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(CFG.firebase);
       db = firebase.firestore();
+      // 經 Service Worker／內網網址時 Write 串流常回 400,自動偵測後改用長輪詢(只在第一次用 db 前設定)
+      try { db.settings({ experimentalAutoDetectLongPolling: true, merge: true }); } catch (e) {}
       auth = firebase.auth();
       readyPromise = auth.signInAnonymously().then(function () {
         return new Promise(function (resolve) {

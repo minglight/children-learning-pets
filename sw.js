@@ -1,5 +1,5 @@
 // sw.js — 離線快取(cache-first)
-const VERSION = 'pls-v94';
+const VERSION = 'pls-v95';
 const ASSETS = [
   '.',
   'index.html',
@@ -68,6 +68,9 @@ self.addEventListener('activate', function (e) {
 self.addEventListener('fetch', function (e) {
   // 同步 API 不走快取(連不上就讓 fetch 自己失敗,family.js 會安靜略過)
   if (new URL(e.request.url).pathname.indexOf('/api/') === 0) return;
+  // Firebase／Google 的連線(Firestore 串流、登入)一律不經 SW,免得串流被快取或改寫
+  var host = new URL(e.request.url).hostname;
+  if (host.indexOf('googleapis.com') >= 0 || host.indexOf('firebaseio.com') >= 0 || host.indexOf('google.com') >= 0) return;
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then(function (hit) {
       if (hit) return hit;
