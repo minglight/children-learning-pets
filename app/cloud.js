@@ -125,12 +125,25 @@
   }
 
   // ── 建立/取得這個小孩存檔的雲端身份(players 文件 + 好友代碼 + 還原碼)──
+  var ownChecked = {};
   function ensureLinked(slot) {
     return init().then(function (ok) {
       if (!ok) return null;
       var rec = loadLocal(slot);
-      if (rec && rec.playerId) return rec;
-      return createPlayer(slot, rec);
+      if (!rec || !rec.playerId) return createPlayer(slot, rec);
+      // 本機記的好友身份,要確認雲端這個登入帳號真的擁有它(換網址/清登入資料後匿名帳號會變,
+      // 舊身份寫不進去、加好友就一直失敗)。不是自己的、也不是同家庭成員 → 當作沒有,建新的。
+      if (ownChecked[rec.playerId]) return rec;
+      return db.collection('players').doc(rec.playerId).get().then(function (snap) {
+        var p = snap.exists ? snap.data() : null;
+        if (!p) return createPlayer(slot, { restoreCode: rec.restoreCode });
+        if (p.ownerUid === uid) { ownChecked[rec.playerId] = true; return rec; }
+        if (!p.familyId) return createPlayer(slot, { restoreCode: rec.restoreCode });
+        return db.collection('families').doc(p.familyId).collection('members').doc(uid).get().then(function (m) {
+          if (m.exists) { ownChecked[rec.playerId] = true; return rec; }
+          return createPlayer(slot, { restoreCode: rec.restoreCode });
+        });
+      });
     }).catch(function () { return null; });
   }
 
