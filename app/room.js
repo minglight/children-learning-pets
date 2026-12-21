@@ -518,6 +518,7 @@
       this.trayPage = 0;     // v15:托盤分頁(一頁 14 格)
       this.act = null;       // 進行中的餵食/陪玩動畫
       this.grow = null;      // 升階慶祝 {t0, stage, stageZh}
+      this._wishSeen = undefined;   // v16:進房間時看到的願望不另外講
       // v16:解題長大 —— 升階可能發生在答題畫面,回房間才播慶祝(store 的 growCele 旗標,播完清掉)
       {
         const gd = ST.load(pid);
@@ -829,6 +830,11 @@
       // v16:解題才是長大的主要來源 —— 今天還沒過關就優先邀主人去解題(機率一樣壓低,不催)
       const solved = ((d.daily && d.daily.math) || 0) + ((d.daily && d.daily.english) || 0) > 0;
       if (!solved && CFG.talkCare.solveNag && Math.random() < 0.35) return { text: pickTalk(CFG.talkCare.solveNag) };
+      // v16:願望還沒實現 → 常常提起想吃的東西(願望偏向正在學的關卡,提起來就是在邀去學那一關)
+      const wish = this._wishInfo;
+      if (wish && !wish.done && CFG.talkCare.wishNag && Math.random() < 0.3) {
+        return { text: fill(pickTalk(CFG.talkCare.wishNag), { item: itemName(wish.key, 'food') }) };
+      }
       if (!fed && Math.random() < 0.2) return { text: pickTalk(CFG.talkCare.hungryNag) };
       if (fed && !played && ST.invTotal(d, 'toys') > 0 && Math.random() < 0.2) {
         return { text: pickTalk(CFG.talkCare.playNag) };
@@ -1500,6 +1506,15 @@
         const wish = ST.getWish(d);
         this._wishRect = null;
         if (wish && !wish.done) this.drawWish(ctx, t, wish, pose.x, groundY, psc);
+        // v16:吃完一個願望、在房間裡看到下一個冒出來 → 寵物講一聲(剛進房間時的願望不講,泡泡就在那)
+        const wid = wish && !wish.done ? (wish.date + '#' + wish.nth) : null;
+        const asking = this.bubble && this.bubble.ask && t < this.bubble.until;   // 正在等孩子回答問句 → 晚點再講,不蓋掉選項
+        if (wid && this._wishSeen !== undefined && this._wishSeen !== wid && wish.nth > 1 && CFG.talkCare.wishNew) {
+          if (!asking) {
+            this.say(fill(pickTalk(CFG.talkCare.wishNew), { item: itemName(wish.key, 'food') }));
+            this._wishSeen = wid;
+          }
+        } else if (wid || this._wishSeen === undefined) this._wishSeen = wid;
         this._wishInfo = wish;
         this.chatTick(t, d);   // v13:閒聊 / 撒嬌 / 講回憶(取代舊版只有兩句的撒嬌)
       } else { this._wishRect = null; }

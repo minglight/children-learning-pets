@@ -48,7 +48,10 @@
   //     只有積分(可兌換獎品的稀缺資源)才吃入門/進階分層上限;成長值(CLEAR_XP/PERFECT_XP)跟著積分走,
   //     不是跟著食物走。canEarnNow 加一條「今天成長值沒到頂」(!xpFull),只邀「去解真的會升級」的關。
   //     不影響任何存檔欄位/匯出入結構,所以沒有新的 SCHEMA_VERSION,細節見 recordRun/canEarnNow 註解。
-  const SCHEMA_VERSION = 15;
+  // v16(2026-12):許願一天最多 3 個、偏向正在學的關卡 — wish 多三個欄位:nth(今天第幾個願望)、
+  //     doneAt(吃到的時間,ms;過一會兒才許下一個)、lv(抽到的關卡 id,提示去哪關賺)。舊檔補 nth=1,
+  //     doneAt/lv 沒有也照常運作。同步合併時 nth/doneAt 取大(sync-merge.js MAX_KEYS)。
+  const SCHEMA_VERSION = 16;
   const GRADUATE_DAYS = 1;   // 大寶停留幾天後可畢業入珍藏(測試版不限)
 
   // 一輪手寫 = 26 個大寫 + 26 個小寫 = 52 個字母,全描完才得 1 分。
@@ -222,6 +225,7 @@
     if (Array.isArray(p.collection)) p.collection.forEach(function (e) { if (e) markDeco(p.decoDex, e.species, e.deco); });
     // ── v5:許願 / 圖鑑 ──
     if (!('wish' in p) || (p.wish && (typeof p.wish !== 'object' || !p.wish.key))) p.wish = null;
+    if (p.wish && typeof p.wish.nth !== 'number') p.wish.nth = 1;   // v16:今天第幾個願望(舊檔一律當第 1 個)
     if (!p.dex || typeof p.dex !== 'object') p.dex = {};
     if (!Array.isArray(p.dex.foods)) p.dex.foods = [];
     if (!Array.isArray(p.dex.toys)) p.dex.toys = [];
@@ -897,7 +901,7 @@
     d.care.fed++;
     // v5:許願命中 → 基礎成長值 ×2,並把願望標記完成(金色也算,加倍可疊)
     var wishGranted = !!(d.wish && d.wish.date === today() && !d.wish.done && d.wish.key === key);
-    if (wishGranted) d.wish.done = true;
+    if (wishGranted) { d.wish.done = true; d.wish.doneAt = Date.now(); }   // v16:doneAt 決定下一個願望何時出現
     // v15:餵食只是小補 — 今天的 care 額度(CARE_XP_DAILY_CAP)還有剩才加,額度不夠就只給剩下的那一點,
     // 用完純互動不加成長
     var want = (wishGranted || gold) ? GROW.FEED_SPECIAL_XP : GROW.FEED_XP;
@@ -941,36 +945,104 @@
     if (d.growCele) { d.growCele = null; save(d); }
   }
 
-  // ── v5:寵物許願(每天一個想吃的食物;餵中成長值加倍)──
-  // 池子 = 前三關 + 已解過的數學關卡的 feast 食物(確保拿得到)。
-  // v18:食物不再有次數上限(見 recordRun),「這關獎勵已經拿滿、以後不會再給」的情況不再存在,
-  // 拿掉 v17 排除已拿滿關卡的 levelFeastExhausted 過濾——只要關卡「解得到」,食物就一定拿得到。
-  // 回 { key, date, done, levelName }(levelName = 可以賺到這個食物的關卡,給小朋友提示)。
-  function wishPool(d) {
-    var pool = {};
-    var math = mathLevels();
-    math.forEach(function (lv, i) {
-      if (!lv.feast || !lv.feast.items) return;
-      var r = d.levels[lv.id];
-      var reachable = i < 3 || (r && (r.clears || r.cleared));
-      if (!reachable) return;
-      lv.feast.items.forEach(function (k) { if (!pool[k]) pool[k] = lv; });
-    });
-    return pool;
+  // ── v5:寵物許願(想吃的食物;餵中成長值加倍)──
+  // v16(2026-12):一天最多 WISH.PER_DAY 個願望 —— 吃到一個,過 NEXT_DELAY_MS 再許下一個;
+  // 抽的時候偏向「正在學的關卡」的食物(CUR_RATE 的機率),其餘從以前過過的關挑當複習。
+  //   正在學 = 這個關卡池最近在玩(ACTIVE_DAYS 內有過關,或卡關那一關有玩過)時的:
+  //            目前卡著的那關(open 未過)+ 最後過的那關 + RECENT_DAYS 內過過的關。
+  //   拿得到 = 已過關或已開放(每個池子第一關一定開,新來的小孩也有願望可許;鎖著的關不提示)。
+  //            卡著的那關也算,因為過了就拿得到——這正是要孩子去學的那一關。
+  //   今天已經正式過關的關卡不拿來抽(今天再玩只算練習、沒有食物),但仍留在 pool 裡,
+  //   已經許下的願望不會因為孩子剛過了那關就被換掉。
+  // 先抽關卡再抽食物:食物種類多的關卡不會比較常被抽到;同一天不連續許同一個食物(有別的可選時)。
+  var WISH = { PER_DAY: 3, NEXT_DELAY_MS: 30 * 1000, CUR_RATE: 0.75, RECENT_DAYS: 3, ACTIVE_DAYS: 14 };
+  // 'YYYY-M-D' 是幾天前(壞格式/null → Infinity)
+  function daysAgo(s, now) {
+    var p = String(s || '').split('-');
+    if (p.length !== 3) return Infinity;
+    var then = new Date(+p[0], +p[1] - 1, +p[2]);
+    if (isNaN(then.getTime())) return Infinity;
+    var n = now || new Date();
+    var mid = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    return Math.round((mid - then) / 86400000);
   }
+  // 回 { pool: {食物key: 關卡}, cur: [正在學的關卡], rest: [其他拿得到的關卡] }(cur/rest 不含今天已過關的)
+  function wishCandidates(d, now) {
+    var C = window.PLS_CONFIG || {};
+    var pool = {}, cur = [], rest = [];
+    (C.mathTiers || ['math', 'math2']).forEach(function (t) {
+      var list = C[t] || [];
+      var active = false, frontier = [], recent = [], reach = [], lastCleared = null;
+      list.forEach(function (lv, i) {
+        if (!lv.feast || !lv.feast.items || !lv.feast.items.length) return;
+        var st = levelState(d, list, i), r = d.levels[lv.id];
+        if (!(st === 'cleared' || st === 'open')) return;
+        lv.feast.items.forEach(function (k) { if (!pool[k]) pool[k] = lv; });
+        if (!clearedToday(d, lv.id)) reach.push(lv);
+        if (st === 'cleared') {
+          lastCleared = lv;
+          var ago = daysAgo(r && r.lastClearDate, now);
+          if (ago <= WISH.ACTIVE_DAYS) active = true;
+          if (ago <= WISH.RECENT_DAYS) recent.push(lv);
+        } else if (st === 'open') {
+          frontier.push(lv);
+          if (r && r.plays > 0) active = true;   // 一直卡在這關、一直在練,也算正在學
+        }
+      });
+      var mine = active ? frontier.concat(recent, lastCleared ? [lastCleared] : []) : [];
+      reach.forEach(function (lv) { (mine.indexOf(lv) >= 0 ? cur : rest).push(lv); });
+    });
+    return { pool: pool, cur: cur, rest: rest };
+  }
+  // 從候選抽一個願望 { key, lv };avoid = 不想重複的食物 key。沒得抽回 null。
+  function pickWishFrom(c, rand, avoid) {
+    rand = rand || Math.random;
+    // 只有 avoid 這一種食物的關卡先拿掉(都拿掉就沒得選了,才照原本的抽)
+    var other = function (lv) { return lv.feast.items.some(function (k) { return k !== avoid; }); };
+    var cur = c.cur.filter(other), rest = c.rest.filter(other);
+    if (!cur.length && !rest.length) { cur = c.cur; rest = c.rest; }
+    var group = (cur.length && (!rest.length || rand() < WISH.CUR_RATE)) ? cur : rest;
+    if (!group.length) return null;
+    var lv = group[Math.floor(rand() * group.length)];
+    var items = lv.feast.items.filter(function (k, i, a) { return a.indexOf(k) === i; });
+    var ok = items.filter(function (k) { return k !== avoid; });
+    var from = ok.length ? ok : items;
+    return { key: from[Math.floor(rand() * from.length)], lv: lv.id };
+  }
+  function pickWish(d, rand, now, avoid) { return pickWishFrom(wishCandidates(d, now), rand, avoid); }
+  // 只看現在的願望、不抽新的(答題結算用:孩子沒看過的新願望不能當場自動實現)。回 { key } 或 null。
+  function peekWish(d) {
+    var w = d && d.wish;
+    return (w && w.date === today() && !w.done && w.key) ? { key: w.key } : null;
+  }
+  // 回 { key, date, done, nth, perDay, levelName }(levelName = 可以賺到這個食物的關卡,給小朋友提示)。
+  // 房間每一幀都會呼叫:只有真的換願望時才存檔。
   function getWish(d) {
-    var pool = wishPool(d);
-    // 除了換日要重抽,如果願望的食物不在目前池子裡(理論上不太會發生,防呆)也重抽一次。
-    if (!d.wish || d.wish.date !== today() || (!d.wish.done && !pool[d.wish.key])) {
-      var keys = Object.keys(pool);
-      if (!keys.length) { d.wish = null; save(d); return null; }
-      var key = keys[Math.floor(Math.random() * keys.length)];
-      d.wish = { key: key, date: today(), done: false };
-      save(d);
+    var nowD = new Date(), c = wishCandidates(d, nowD), w = d.wish, nth = 0, avoid = null;
+    // doneAt 比現在還晚(舊版 App 把它當計數相加過)→ 改成現在並存起來,當作剛吃到;不讓下一個願望拖好幾小時
+    if (w && w.done && typeof w.doneAt === 'number' && w.doneAt > nowD.getTime()) { w.doneAt = nowD.getTime(); save(d); }
+    if (!w || w.date !== today()) nth = 1;
+    else if (!w.done && !c.pool[w.key]) nth = w.nth || 1;   // 防呆:願望的食物不在池子裡 → 重抽,不算新的一個
+    else if (w.done && (w.nth || 1) < WISH.PER_DAY && nowD.getTime() - (w.doneAt || 0) >= WISH.NEXT_DELAY_MS) {
+      nth = (w.nth || 1) + 1; avoid = w.key;
     }
-    var lv2 = pool[d.wish.key];
+    if (nth) {
+      var p = pickWishFrom(c, Math.random, avoid);
+      if (!p) { if (d.wish !== null) { d.wish = null; save(d); } return null; }
+      d.wish = { key: p.key, date: today(), done: false, nth: nth, lv: p.lv };
+      save(d);
+      w = d.wish;
+    }
+    var lv2 = null;
+    if (w.lv) {
+      mathLevels().some(function (lv) {
+        if (lv.id === w.lv && lv.feast && lv.feast.items.indexOf(w.key) >= 0) { lv2 = lv; return true; }
+        return false;
+      });
+    }
+    lv2 = lv2 || c.pool[w.key];
     return {
-      key: d.wish.key, date: d.wish.date, done: !!d.wish.done,
+      key: w.key, date: w.date, done: !!w.done, nth: w.nth || 1, perDay: WISH.PER_DAY,
       levelName: lv2 ? (lv2.name + '(' + lv2.sub + ')') : null
     };
   }
@@ -1106,7 +1178,7 @@
     invList: invList, invTotal: invTotal,
     addFoods: addFoods, addToy: addToy, feed: feed, playToy: playToy,
     // v5:驚喜加成 / 許願
-    bonusXp: bonusXp, getWish: getWish,
+    bonusXp: bonusXp, getWish: getWish, peekWish: peekWish, pickWish: pickWish, wishCandidates: wishCandidates, WISH: WISH,
     // v13:聊天記憶
     subjectOfTier: subjectOfTier,
     lessonSeen: lessonSeen, markLessonSeen: markLessonSeen,

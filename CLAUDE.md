@@ -88,7 +88,7 @@
 - **成長**:`pet.growth.xp`(**v16 起以解題為主**,規則見上面「成長規則」;`pet.care.fed/played` 仍每天計數,現在也用來算餵/玩的加成次數 `careXpLeft()`)。階段門檻在 `store.js` 的 `GROW`:<30 幼幼(0.85×+呆毛)、<100 小寶、≥100 大寶(1.12×+每物種 5 款配件其一)。**大寶配件 `growth.deco`(0–4)升上大寶時決定並固定**。外觀由 `pets.js` 的 `draw(species, ctx, t, {stage, dir, growDeco})` 處理,**所有畫寵物的地方都要帶 species(不是 slot)+ stage + growDeco**(stage 用 `store.growthInfo(d).stage`、growDeco 用 `d.growth.deco`)。升階時房間會播全螢幕慶祝(`room.js drawGrow`)。
 - **佈置(換擺設)已移除**(v6):`app/shelf.js` 已刪除(但 `shelf` 畫面本身仍定義並註冊在 `app/screens.js`,尚未清乾淨);`pet.home` 欄位保留 `{foods:[3], toys:[3]}` 空格結構(各格 `{key, deluxe, date}`),`migrateHome()`／`setHomeItem()` 都還健在,v6 migration 會把舊檔擺出的食物/玩具轉進背包(deluxe 算 2 份)。**現階段不要讓任何畫面讀寫 `home` 的格子**——這組結構是「展示櫃」功能的預留地(見 `docs/design-brief.md` 相關計畫),要動之前先確認範圍。
 - **老玩家補償**:`migratePet()` 對無 `growth` 的舊資料,用「各關 clears 總和 × 2、封頂 99」換算初始 xp。
-- **許願(v5)**:`pet.wish` 每天由 `store.getWish()` 抽一個「拿得到的」食物(池 = 前三關 + 已解過關卡的 feast 食物);房間寵物旁有許願泡泡(點了提示去哪一關賺),餵中 → 成長加倍 + `wishGranted` 慶祝。
+- **許願(v5;schema v16 起一天最多 3 個、偏向正在學的關卡)**:`pet.wish` 由 `store.getWish()` 抽「拿得到的」食物(已過關或已開放的關卡;75% 從正在學的關卡挑:卡著的關、最後過的關、3 天內過的關;今天已過關的不抽;吃到後 30 秒再許下一個,常數在 `store.js WISH`,細節見 `docs/export-import-schema.md` v16)。答題結算用 `peekWish()`(不抽新的);房間閒聊會提願望(`talkCare.wishNag`),新願望冒出來會講一句(`wishNew`);房間寵物旁有許願泡泡(點了提示去哪一關賺),餵中 → 成長加倍 + `wishGranted` 慶祝。
 - **吃完隨機小反應(v5)**:room.js `startFeed()` 抽 burp / spin(轉圈) / hops / hearts,1/8 出「幸運星」→ `store.bonusXp(d,1)`;語錄在 `config.talkCare`。
 - **雙寵物互訪(無 schema 變更)**:每次進房 **1/3 機率**(測試版必來),另一隻寵物過 6~14 秒從房間邊緣走進來作客(`room.js` 的 `this._visit` 狀態機:wait→in→stay→join→leave,`updateVisit()`)。作客期間在地板漫遊(與主寵物共用 `wanderStep()`)、**餵食時走到食物墊右側一起咀嚼**(主寵物站 -64、訪客站 +64)、陪玩時在旁邊蹦跳加油、可以點牠摸摸;約 45 秒後道別走出房間。**純演出,不讀寫任何存檔**(訪客外觀 stage 進房時讀一次)。語錄在 `config.talkCare.visit*`(`{name}` 會代換成訪客名);訪客有自己的泡泡(`sayG()`/`gBubble`),兩隻寵物繪製依 z 深度排序(遠的先畫)。
 - **收集圖鑑(v5)**:`pet.dex`(吃過/玩過自動點亮,`feed()`/`playToy()` 寫入),畫面在 `app/dex.js`(房間點掛畫進入)。**新增畫面檔要同時加進 `index.html` 的 script 與 `sw.js` 的 ASSETS。**
@@ -165,7 +165,7 @@
 - **雲端為準,rev 每次 +1**:`kids/{slot}` 存整份小孩存檔 + `rev`,規則強制每次寫入 rev 剛好 +1(交易裡讀寫)。本機記 `pls.sync.<projectId>.<slot>` = 上次同步的 rev 與 base(合併的共同祖先)。
 - **推送要能重做(憲法第 8 條)**:交易送出前本機先記 `pending = {wid, rev, data}`,雲端文件留最近 8 次寫入的 `wids`。推送其實成功、只是沒收到回應(iPad 切背景被凍結、斷線)時,下次看到自己的 wid 就把那版當 base,不會把這段的點數再加一次。
 - **只在安全時機拉資料**:開機、`PLS.go('home')`(`main.js` 尾端呼叫 `PLS_FAMILY.safePoint`)、在首頁時切回前景。玩到一半(不在首頁)只推不合併,遠端有新版就等回首頁再合併——避免畫面手上的物件被換掉。推送:存檔後 15 秒節流、每 90 秒、切到背景時。
-- **合併規則(`merge3(base, local, remote)`)**:計數類數字(點數、過關次數、成長值…)兩邊的差都加上去;`_v`/`bestRate` 取大;`cleared` 取 OR;帶日期的物件取日期新的;布林陣列逐格 OR;其他陣列聯集(`memo` 最多 20);`deco` 跟本機;其他純量本機贏。改合併規則要先在 `tests/sync-merge.test.js` 加情境。
+- **合併規則(`merge3(base, local, remote)`)**:計數類數字(點數、過關次數、成長值…)兩邊的差都加上去;`_v`/`bestRate`/`nth`/`doneAt` 取大(後兩個是 wish 的);`cleared` 取 OR;帶日期的物件取日期新的;布林陣列逐格 OR;其他陣列聯集(`memo` 最多 20);`deco` 跟本機;其他純量本機贏。改合併規則要先在 `tests/sync-merge.test.js` 加情境。
 - **舊物件保護(`store.js`)**:`load()` 會在物件上記隱藏的 `__gen`/`__raw`;同步用 `replaceSlot()` 換掉存檔時 generation +1,之後有畫面拿舊物件 `save()`,會跟目前存檔三方合併而不是蓋掉。新增畫面照常 `ST.load`/`ST.save` 即可,不用管這件事。
 - **加入家庭時**:這台某個小孩有進度、雲端那個小孩還是空的 → 保留這台的;否則這台的先存成一筆歷史(`join-replaced`)再換成雲端的。先讀完兩個小孩、歷史都寫成功才改本機,中途失敗本機不動;加入後一律回首頁。
 - **開機連不上**(離線、網路抖):不建新家庭、不放棄;30 秒後的下一個安全時機重試(`cloud.js` 的匿名登入失敗也會重試)。只有規則明確拒絕讀自己的成員資格(被管理員移除)才重建家庭。

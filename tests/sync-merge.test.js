@@ -200,3 +200,13 @@ test('好友名單 friendBook:兩台各加一位好友,合併後兩位都在', (
   const codes = merge3(base, local, remote).friendBook.map((f) => f.code).sort();
   assert.deepEqual(codes, ['AAAAAA', 'BBBBBB', 'CCCCCC']);
 });
+
+test('v16 許願:兩台同一天都換了願望 → nth/doneAt 取大,不會相加', () => {
+  const base = kid({ wish: { key: 'apple', date: '2026-11-18', done: true, nth: 1, doneAt: 1000 } });
+  const local = clone(base); local.wish = { key: 'cake', date: '2026-11-18', done: false, nth: 2, lv: 'm3' };
+  const remote = clone(base); remote.wish = { key: 'pizza', date: '2026-11-18', done: true, nth: 2, doneAt: 5000, lv: 'm5' };
+  const m = merge3(base, local, remote).wish;
+  assert.equal(m.nth, 2);
+  assert.equal(m.doneAt, 5000);
+  assert.equal(m.key, 'cake');
+});

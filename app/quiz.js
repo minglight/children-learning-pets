@@ -268,7 +268,7 @@
           const perfect = this.firstTryCount >= CFG.questionsPerLevel;
           const n = (res.deluxe || perfect) ? 2 : 1;
           const pool = this.lv.feast.items;
-          const wish = ST.getWish(d);
+          const wish = ST.peekWish(d);   // v16:只看孩子已經看過的願望,這時不抽新的(不然新願望會當場自動實現)
           const picks = [];
           // 若今日許願食物在池中且未完成,第一個優先給它
           if (wish && !wish.done && pool.indexOf(wish.key) >= 0) {

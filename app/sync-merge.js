@@ -14,7 +14,7 @@
 //     布林:OR_KEYS(cleared)取 OR。
 //     其他(字串、布林、null、型別不同):取本機(正在用的這台,小朋友剛做的事不要消失)。
 (function (root) {
-  var MAX_KEYS = { _v: 1, bestRate: 1 };
+  var MAX_KEYS = { _v: 1, bestRate: 1, nth: 1, doneAt: 1 };   // nth/doneAt:wish 今天第幾個願望、吃到的時間(v16)
   var LOCAL_KEYS = { deco: 1 };
   var OR_KEYS = { cleared: 1 };   // 布林:任一台過關就算過關
   var MEMO_MAX = 20;
