@@ -946,7 +946,8 @@
   }
 
   // ── v5:寵物許願(想吃的食物;餵中成長值加倍)──
-  // v16(2026-12):一天最多 WISH.PER_DAY 個願望 —— 吃到一個,過 NEXT_DELAY_MS 再許下一個;
+  // v16(2026-12):一天 3~5 個願望(wishesPerDay:每個小孩每天固定一個數,3/4/5 機率一樣)——
+  // 吃到一個,過 NEXT_DELAY_MS 再許下一個;
   // 抽的時候偏向「正在學的關卡」的食物(CUR_RATE 的機率),其餘從以前過過的關挑當複習。
   //   正在學 = 這個關卡池最近在玩(ACTIVE_DAYS 內有過關,或卡關那一關有玩過)時的:
   //            目前卡著的那關(open 未過)+ 最後過的那關 + RECENT_DAYS 內過過的關。
@@ -954,8 +955,16 @@
   //            卡著的那關也算,因為過了就拿得到——這正是要孩子去學的那一關。
   //   今天已經正式過關的關卡不拿來抽(今天再玩只算練習、沒有食物),但仍留在 pool 裡,
   //   已經許下的願望不會因為孩子剛過了那關就被換掉。
-  // 先抽關卡再抽食物:食物種類多的關卡不會比較常被抽到;同一天不連續許同一個食物(有別的可選時)。
-  var WISH = { PER_DAY: 3, NEXT_DELAY_MS: 30 * 1000, CUR_RATE: 0.75, RECENT_DAYS: 3, ACTIVE_DAYS: 14 };
+  // 各科平均(2026-12-22 Hank):先抽科目(數學/國語…,依 tierSubject),再抽那科的關卡,最後抽食物——
+  // 關卡多的科目、食物種類多的關卡都不會比較常被抽到;下一個願望盡量換一科(兩科就一科一個輪流),
+  // 同一天不連續許同一個食物(有別的可選時)。英文過關給玩具不給食物,不在願望裡。
+  var WISH = { MIN_PER_DAY: 3, MAX_PER_DAY: 5, NEXT_DELAY_MS: 30 * 1000, CUR_RATE: 0.75, RECENT_DAYS: 3, ACTIVE_DAYS: 14 };
+  // 這個小孩今天最多幾個願望:用「小孩 slot + 日期」算出固定的 3~5(不用存檔,兩台裝置算出來一樣)
+  function wishesPerDay(d, dateStr) {
+    var str = String((d && d.slot) || '') + '|' + String(dateStr || today()), h = 5381;
+    for (var i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+    return WISH.MIN_PER_DAY + (h % (WISH.MAX_PER_DAY - WISH.MIN_PER_DAY + 1));
+  }
   // 'YYYY-M-D' 是幾天前(壞格式/null → Infinity)
   function daysAgo(s, now) {
     var p = String(s || '').split('-');
@@ -966,11 +975,13 @@
     var mid = new Date(n.getFullYear(), n.getMonth(), n.getDate());
     return Math.round((mid - then) / 86400000);
   }
-  // 回 { pool: {食物key: 關卡}, cur: [正在學的關卡], rest: [其他拿得到的關卡] }(cur/rest 不含今天已過關的)
+  // 回 { pool: {食物key: 關卡}, cur: [正在學的關卡], rest: [其他拿得到的關卡], subOf: {關卡id: 科目} }
+  // (cur/rest 不含今天已過關的;subOf 含所有拿得到的關卡)
   function wishCandidates(d, now) {
     var C = window.PLS_CONFIG || {};
-    var pool = {}, cur = [], rest = [];
+    var pool = {}, cur = [], rest = [], subOf = {};
     (C.mathTiers || ['math', 'math2']).forEach(function (t) {
+      var sub = subjectOfTier(t);
       var list = C[t] || [];
       var active = false, frontier = [], recent = [], reach = [], lastCleared = null;
       list.forEach(function (lv, i) {
@@ -978,6 +989,7 @@
         var st = levelState(d, list, i), r = d.levels[lv.id];
         if (!(st === 'cleared' || st === 'open')) return;
         lv.feast.items.forEach(function (k) { if (!pool[k]) pool[k] = lv; });
+        subOf[lv.id] = sub;
         if (!clearedToday(d, lv.id)) reach.push(lv);
         if (st === 'cleared') {
           lastCleared = lv;
@@ -992,10 +1004,11 @@
       var mine = active ? frontier.concat(recent, lastCleared ? [lastCleared] : []) : [];
       reach.forEach(function (lv) { (mine.indexOf(lv) >= 0 ? cur : rest).push(lv); });
     });
-    return { pool: pool, cur: cur, rest: rest };
+    return { pool: pool, cur: cur, rest: rest, subOf: subOf };
   }
-  // 從候選抽一個願望 { key, lv };avoid = 不想重複的食物 key。沒得抽回 null。
-  function pickWishFrom(c, rand, avoid) {
+  // 從候選抽一個願望 { key, lv };avoid = 不想重複的食物 key,avoidSub = 上一個願望的科目(有別科就換一科)。
+  // 沒得抽回 null。
+  function pickWishFrom(c, rand, avoid, avoidSub) {
     rand = rand || Math.random;
     // 只有 avoid 這一種食物的關卡先拿掉(都拿掉就沒得選了,才照原本的抽)
     var other = function (lv) { return lv.feast.items.some(function (k) { return k !== avoid; }); };
@@ -1003,13 +1016,19 @@
     if (!cur.length && !rest.length) { cur = c.cur; rest = c.rest; }
     var group = (cur.length && (!rest.length || rand() < WISH.CUR_RATE)) ? cur : rest;
     if (!group.length) return null;
-    var lv = group[Math.floor(rand() * group.length)];
+    var subOf = c.subOf || {};
+    var subs = group.map(function (l) { return subOf[l.id] || 'math'; }).filter(function (x, i, a) { return a.indexOf(x) === i; });
+    var fresh = subs.filter(function (x) { return x !== avoidSub; });
+    if (fresh.length) subs = fresh;
+    var sub = subs[Math.floor(rand() * subs.length)];
+    var inSub = group.filter(function (l) { return (subOf[l.id] || 'math') === sub; });
+    var lv = inSub[Math.floor(rand() * inSub.length)];
     var items = lv.feast.items.filter(function (k, i, a) { return a.indexOf(k) === i; });
     var ok = items.filter(function (k) { return k !== avoid; });
     var from = ok.length ? ok : items;
     return { key: from[Math.floor(rand() * from.length)], lv: lv.id };
   }
-  function pickWish(d, rand, now, avoid) { return pickWishFrom(wishCandidates(d, now), rand, avoid); }
+  function pickWish(d, rand, now, avoid, avoidSub) { return pickWishFrom(wishCandidates(d, now), rand, avoid, avoidSub); }
   // 只看現在的願望、不抽新的(答題結算用:孩子沒看過的新願望不能當場自動實現)。回 { key } 或 null。
   function peekWish(d) {
     var w = d && d.wish;
@@ -1018,16 +1037,17 @@
   // 回 { key, date, done, nth, perDay, levelName }(levelName = 可以賺到這個食物的關卡,給小朋友提示)。
   // 房間每一幀都會呼叫:只有真的換願望時才存檔。
   function getWish(d) {
-    var nowD = new Date(), c = wishCandidates(d, nowD), w = d.wish, nth = 0, avoid = null;
+    var nowD = new Date(), c = wishCandidates(d, nowD), w = d.wish, nth = 0, avoid = null, avoidSub = null;
+    var perDay = wishesPerDay(d, today());
     // doneAt 比現在還晚(舊版 App 把它當計數相加過)→ 改成現在並存起來,當作剛吃到;不讓下一個願望拖好幾小時
     if (w && w.done && typeof w.doneAt === 'number' && w.doneAt > nowD.getTime()) { w.doneAt = nowD.getTime(); save(d); }
     if (!w || w.date !== today()) nth = 1;
     else if (!w.done && !c.pool[w.key]) nth = w.nth || 1;   // 防呆:願望的食物不在池子裡 → 重抽,不算新的一個
-    else if (w.done && (w.nth || 1) < WISH.PER_DAY && nowD.getTime() - (w.doneAt || 0) >= WISH.NEXT_DELAY_MS) {
-      nth = (w.nth || 1) + 1; avoid = w.key;
+    else if (w.done && (w.nth || 1) < perDay && nowD.getTime() - (w.doneAt || 0) >= WISH.NEXT_DELAY_MS) {
+      nth = (w.nth || 1) + 1; avoid = w.key; avoidSub = (w.lv && c.subOf[w.lv]) || null;
     }
     if (nth) {
-      var p = pickWishFrom(c, Math.random, avoid);
+      var p = pickWishFrom(c, Math.random, avoid, avoidSub);
       if (!p) { if (d.wish !== null) { d.wish = null; save(d); } return null; }
       d.wish = { key: p.key, date: today(), done: false, nth: nth, lv: p.lv };
       save(d);
@@ -1042,7 +1062,7 @@
     }
     lv2 = lv2 || c.pool[w.key];
     return {
-      key: w.key, date: w.date, done: !!w.done, nth: w.nth || 1, perDay: WISH.PER_DAY,
+      key: w.key, date: w.date, done: !!w.done, nth: w.nth || 1, perDay: perDay,
       levelName: lv2 ? (lv2.name + '(' + lv2.sub + ')') : null
     };
   }
@@ -1178,7 +1198,7 @@
     invList: invList, invTotal: invTotal,
     addFoods: addFoods, addToy: addToy, feed: feed, playToy: playToy,
     // v5:驚喜加成 / 許願
-    bonusXp: bonusXp, getWish: getWish, peekWish: peekWish, pickWish: pickWish, wishCandidates: wishCandidates, WISH: WISH,
+    bonusXp: bonusXp, getWish: getWish, peekWish: peekWish, pickWish: pickWish, wishCandidates: wishCandidates, wishesPerDay: wishesPerDay, WISH: WISH,
     // v13:聊天記憶
     subjectOfTier: subjectOfTier,
     lessonSeen: lessonSeen, markLessonSeen: markLessonSeen,
